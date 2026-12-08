@@ -10,3 +10,6 @@
 /scripts/solar/data/*.tmp
 /scripts/solar/data/solar.log
 __pycache__/
+# Open-Meteo weather history: collect.py re-downloads any missing year, and the
+# weekly refit rewrites the current year's files
+/scripts/solar/data/weather/
