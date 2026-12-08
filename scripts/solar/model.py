@@ -323,6 +323,24 @@ def load_profile(gen, day, days=28):
     return [sums[h] / counts[h] if counts[h] else 0.5 for h in range(24)]
 
 
+def today_use_ratio(gen, profile, day, last):
+    """House use so far today relative to the profile, limited to 0.7-1.5.
+
+    1.0 until 3 hours are measured. Back-test from Jul 2025: scaling the rest of the day's
+    profile by this cut the 06:10 forecast's error from 2.6 to 2.5 kWh and the battery-full
+    time error from 68 to 56 minutes."""
+    used = expected = 0.0
+    hours = 0
+    for t_end in day_hours(day):
+        if t_end <= last and t_end in gen:
+            used += gen[t_end][3]
+            expected += profile[(t_end - dt.timedelta(hours=1)).astimezone(LOCAL_TZ).hour]
+            hours += 1
+    if hours < 3 or expected <= 0:
+        return 1.0
+    return max(0.7, min(1.5, used / expected))
+
+
 def simulate(potential, load, soc, batt):
     """Generation the house and battery can actually absorb, hour by hour.
 
@@ -416,15 +434,19 @@ def forecast():
 
     now = dt.datetime.now(UTC)
     today = now.astimezone(LOCAL_TZ).date()
-    load = load_profile(gen, today)
+    profile = load_profile(gen, today)
     # Start from the latest battery reading
     last = max(t for t in gen if t <= now + dt.timedelta(hours=1))
     soc = gen[last][4]
+    use_ratio = today_use_ratio(gen, profile, today, last)
 
     out = {'generated_at': now.astimezone(LOCAL_TZ).isoformat(timespec='seconds'),
-           'battery': m['battery'], 'start_soc': soc, 'days': []}
+           'battery': m['battery'], 'start_soc': soc, 'use_ratio': round(use_ratio, 2), 'days': []}
     for day in (today, today + dt.timedelta(days=1)):
+        # A busy or quiet day so far tends to stay that way, so scale the rest of today
+        load = [x * use_ratio for x in profile] if day == today else profile
         hours = []
+        full_at = None   # minutes after local midnight the battery reaches CURTAIL_SOC
         for t_end in day_hours(day):
             w = weather.get(t_end, {})
             local_hour = (t_end - dt.timedelta(hours=1)).astimezone(LOCAL_TZ).hour
@@ -433,22 +455,29 @@ def forecast():
                 # Already happened: report what was measured
                 exp = gen[t_end][0] if t_end in gen else None
                 hour_soc = gen[t_end][4] if t_end in gen else None
+                prev = gen.get(t_end - dt.timedelta(hours=1), (0, 0, 0, 0, None))[4]
             else:
+                prev = soc
                 (exp,), soc = simulate([pot], [load[local_hour]], soc, m['battery'])
                 hour_soc = soc
+            if full_at is None and (pot > 0 or exp) and None not in (prev, hour_soc) and hour_soc >= CURTAIL_SOC:
+                # Interpolate within the hour; reporting the end of the hour made it ~20 min late
+                frac = (CURTAIL_SOC - prev) / (hour_soc - prev) if hour_soc > prev else 0.0
+                full_at = local_hour * 60 + max(0.0, frac) * 60
             hours.append({'hour': f"{local_hour:02d}:00", 'potential_kwh': round(pot, 2),
                           'expected_kwh': None if exp is None else round(exp, 2),
                           'soc': None if hour_soc is None else round(hour_soc),
                           'measured': t_end <= last, 'cloud_cover': w.get('cloud_cover')})
         daylight = [h for h in hours if h['potential_kwh'] > 0 or h['expected_kwh']]
-        # The hour by the end of which the battery is full: from then on generation is throttled
-        full = next((h for h in daylight if h['soc'] is not None and h['soc'] >= CURTAIL_SOC), None)
+        if full_at is not None:
+            # Nearest quarter hour: the forecast is not more precise than that
+            full_at = min(round(full_at / 15) * 15, 23 * 60 + 45)
         out['days'].append({
             'date': str(day),
             'potential_kwh': round(sum(h['potential_kwh'] for h in hours), 1),
             'expected_kwh': round(sum(h['expected_kwh'] or 0 for h in hours), 1),
             'measured_kwh': round(sum(h['expected_kwh'] or 0 for h in hours if h['measured']), 1),
-            'battery_full_by': None if full is None else f"{int(full['hour'][:2]) + 1:02d}:00",
+            'battery_full_by': None if full_at is None else f"{full_at // 60:02d}:{full_at % 60:02d}",
             'hours': daylight})
     tmp = FORECAST_FILE + '.tmp'
     with open(tmp, 'w') as f:

@@ -323,13 +323,17 @@ small:
 ```
 
 `exp` is expected kWh after throttling, `pot` what the roof could make, `made` generated so far
-today, and `full` the time the battery is expected to be full (`null` if it won't fill). `ts` is
+today, and `full` the time the battery is expected to reach 97%, to the nearest quarter hour
+(`null` if it won't fill). Today's figures assume the house keeps using power at the rate it has
+so far today, relative to the last 28 days (`use_ratio` in `forecast.json`). `ts` is
 when the forecast was made (Unix time), so a display can tell when it is stale.
 
 Each run also records its forecast in the `solar_forecast` table and updates `solar_actual` for
 the last two completed days (generation, and when the battery first reached 97%). The
 `solar_accuracy` view lines each day's actual up against the forecasts made at 18:10 the evening
-before and 06:10 that morning. A restored database backup already contains these tables; a fresh
+before and 06:10 that morning, with each forecast's potential and the day's highest battery level,
+so a miss can be put down to the weather or to house use. A restored database backup already
+contains these tables; a fresh
 one gets them from `schema.sql`.
 The coordinates and station start date are at the top of `collect.py` and `model.py`. The
 module docstrings explain the method (throttling when the battery is full, two panel groups,

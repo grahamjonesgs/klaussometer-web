@@ -114,14 +114,19 @@ CREATE TABLE IF NOT EXISTS solar_actual (
 
 -- One row per day: actual against the forecast from the evening before (16:10 UTC = 18:10
 -- Cape Town) and from that morning (04:10 UTC = 06:10 Cape Town). Use this for graphs.
+-- A miss with generated_kwh near the potential is a house-use (throttling) error; one with
+-- generated_kwh far from the potential, or a low max_soc on a sunny forecast, is a weather error.
 CREATE OR REPLACE VIEW solar_accuracy AS
 SELECT a.day,
        a.generated_kwh,
        e.expected_kwh AS evening_before_kwh,
        m.expected_kwh AS morning_kwh,
+       e.potential_kwh AS evening_before_potential_kwh,
+       m.potential_kwh AS morning_potential_kwh,
        a.battery_full_at,
        e.battery_full_by AS evening_before_full_by,
-       m.battery_full_by AS morning_full_by
+       m.battery_full_by AS morning_full_by,
+       a.max_soc
 FROM solar_actual a
 LEFT JOIN solar_forecast e ON e.target_date = a.day AND e.issued_at = (
     SELECT MIN(issued_at) FROM solar_forecast
