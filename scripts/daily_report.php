@@ -51,7 +51,7 @@ function roomName($roomId) {
 }
 
 function fail($message) {
-    fwrite(STDERR, "daily_report: $message\n");
+    // From the CLI, error_log() goes to stderr, which cron appends to the log
     error_log("daily_report: $message");
     exit(1);
 }
@@ -117,14 +117,20 @@ function getSensorSummary($conn, $day) {
 
 // Sensors that have stopped reporting, and the outside sensor battery trend
 function getSensorHealth($conn) {
+    global $typeNames;
     $lines = [];
 
     $result = $conn->query("SELECT room_id, type, MAX(dt_hour) AS last_seen
         FROM hourly_avg WHERE dt_hour >= NOW() - INTERVAL 14 DAY
         GROUP BY room_id, type HAVING last_seen < NOW() - INTERVAL 3 HOUR");
+    // last_seen is UTC; show it in local time so Claude doesn't misreport it
+    $utc = new DateTimeZone('UTC');
+    $local = new DateTimeZone(LOCAL_TZ);
     while ($result && $row = $result->fetch_assoc()) {
-        $lines[] = sprintf("%s %s has not reported since %s",
-            roomName($row['room_id']), $row['type'], $row['last_seen']);
+        $lastSeen = (new DateTime($row['last_seen'], $utc))->setTimezone($local);
+        $lines[] = sprintf("%s %s has not reported since %s (still not reporting at %s)",
+            roomName($row['room_id']), $typeNames[$row['type']] ?? $row['type'],
+            $lastSeen->format('l j F H:i'), date('l j F H:i'));
     }
 
     $result = $conn->query("SELECT room_id, dt_day, avg_value FROM daily_avg

@@ -588,6 +588,13 @@
         // Daily AI summary, generated once a day by scripts/daily_report.php
         function showReport() {
             $.getJSON("report.php", function(report) {
+                // Hide a stale report (e.g. the cron job is failing) rather than
+                // showing old news as if it were current
+                var ageDays = (Date.now() - new Date(report.date + 'T00:00:00')) / 86400000;
+                if (ageDays > 2.5) {
+                    document.getElementById('report-section').hidden = true;
+                    return;
+                }
                 var $list = $('#report-list').empty();
                 report.text.split('\n').forEach(function(line) {
                     line = line.replace(/^\s*-\s*/, '').trim();
